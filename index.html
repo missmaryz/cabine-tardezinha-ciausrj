@@ -5,13 +5,59 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Tardezinha CIAUSRJ — Cabine</title>
   <style>
-    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
-    body { margin: 0; background: #111; color: #fff; display: flex; flex-direction: column; align-items: center; padding: 14px; gap: 12px; }
-    .stage { position: relative; width: 100%; max-width: 400px; aspect-ratio: 4 / 5; overflow: hidden; border-radius: 14px; background: #151515; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      background: #111;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 14px;
+      gap: 12px;
+    }
+    .banner {
+      display: none;
+      width: 100%;
+      max-width: 400px;
+      background: #2b1d05;
+      border: 1px solid #f59e0b;
+      color: #fde68a;
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 0.85rem;
+      line-height: 1.35;
+      text-align: center;
+    }
+    .stage {
+      position: relative;
+      width: 100%;
+      max-width: 400px;
+      aspect-ratio: 4 / 5;
+      overflow: hidden;
+      border-radius: 14px;
+      background: #151515;
+    }
     canvas { width: 100%; height: 100%; display: block; }
     video { position: fixed; left: -9999px; top: 0; width: 640px; height: 480px; }
-    .controls { display: flex; gap: 8px; width: 100%; max-width: 400px; flex-wrap: wrap; }
-    button, a { flex: 1 1 45%; padding: 13px; border: 0; border-radius: 12px; font-weight: 700; font-size: 0.95rem; text-align: center; text-decoration: none; cursor: pointer; }
+    .controls {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+      max-width: 400px;
+      flex-wrap: wrap;
+    }
+    button, a {
+      flex: 1 1 45%;
+      padding: 13px;
+      border: 0;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      text-align: center;
+      text-decoration: none;
+      cursor: pointer;
+    }
     #snap { background: #22c55e; color: #052e16; }
     #switchCam { background: #f59e0b; color: #1f1300; }
     #retake { background: #334155; color: #fff; display: none; }
@@ -20,6 +66,10 @@
   </style>
 </head>
 <body>
+  <div id="webviewBanner" class="banner">
+    Se a câmera ou o botão de salvar não responderem aqui, toque nos <strong>...</strong> e escolha <strong>Abrir no Safari</strong> ou <strong>Abrir no Chrome</strong>.
+  </div>
+
   <div class="stage">
     <canvas id="canvas" width="1000" height="1250"></canvas>
     <video id="video" autoplay playsinline muted></video>
@@ -31,10 +81,16 @@
     <button id="snap" type="button">Tirar foto</button>
     <button id="switchCam" type="button">Trocar câmera</button>
     <button id="retake" type="button">Refazer</button>
-    <a id="save" download="tardezinha-ciausrj.png">Baixar foto</a>
+    <a id="save" download="tardezinha-ciausrj.jpg">Baixar foto</a>
   </div>
 
   <script>
+    const webviewBanner = document.getElementById("webviewBanner");
+    const ua = navigator.userAgent || "";
+    if (/Instagram|FBAN|FBAV|Line|Snapchat|MicroMessenger/i.test(ua)) {
+      webviewBanner.style.display = "block";
+    }
+
     const video = document.getElementById("video");
     const canvas = document.getElementById("canvas");
     const ctx = canvas.getContext("2d");
@@ -45,19 +101,17 @@
     const saveLink = document.getElementById("save");
 
     const frameImg = new Image();
-    frameImg.src = "./moldura.png";
+    frameImg.src = "./moldura.PNG";
 
-      // Área interna exata da borda roxa (canvas 1000x1250)
+    // Área interna exata da borda roxa (canvas 1000x1250)
     const box = { x: 147, y: 327, w: 716, h: 618 };
-
-
-
-
 
     let facingMode = "user";
     let currentStream = null;
     let frozen = false;
     let lastFrameTime = 0;
+    let lastBlob = null;
+    let lastObjectUrl = null;
 
     function getCropRect(targetBox) {
       const vw = video.videoWidth || targetBox.w;
@@ -131,6 +185,7 @@
 
     startCamera(facingMode).catch(() => {
       statusEl.textContent = "Não foi possível abrir a câmera.";
+      webviewBanner.style.display = "block";
     });
 
     switchCamBtn.addEventListener("click", async () => {
@@ -142,16 +197,54 @@
 
     snapBtn.addEventListener("click", () => {
       frozen = true;
-      saveLink.href = canvas.toDataURL("image/png");
       snapBtn.style.display = "none";
       switchCamBtn.style.display = "none";
       retakeBtn.style.display = "block";
       saveLink.style.display = "block";
-      statusEl.textContent = "Foto pronta! Toque em Baixar foto.";
+      statusEl.textContent = "Preparando foto...";
+
+      if (lastObjectUrl) {
+        URL.revokeObjectURL(lastObjectUrl);
+        lastObjectUrl = null;
+      }
+
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          statusEl.textContent = "Não foi possível gerar o arquivo.";
+          return;
+        }
+        lastBlob = blob;
+        lastObjectUrl = URL.createObjectURL(blob);
+        saveLink.href = lastObjectUrl;
+        statusEl.textContent = "Foto pronta! Toque em Baixar foto.";
+      }, "image/jpeg", 0.92);
+    });
+
+    saveLink.addEventListener("click", async (e) => {
+      if (!lastBlob) return;
+      const file = new File([lastBlob], "tardezinha-ciausrj.jpg", { type: "image/jpeg" });
+
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        e.preventDefault();
+        try {
+          await navigator.share({
+            files: [file],
+            title: "Tardezinha CIAUSRJ"
+          });
+        } catch {
+          // Usuário cancelou o compartilhamento
+        }
+      }
     });
 
     retakeBtn.addEventListener("click", () => {
       frozen = false;
+      lastBlob = null;
+      if (lastObjectUrl) {
+        URL.revokeObjectURL(lastObjectUrl);
+        lastObjectUrl = null;
+      }
+      saveLink.removeAttribute("href");
       saveLink.style.display = "none";
       retakeBtn.style.display = "none";
       snapBtn.style.display = "block";
@@ -160,5 +253,8 @@
       requestAnimationFrame(renderLoop);
     });
   </script>
+</body>
+</html>
+
 </body>
 </html>
