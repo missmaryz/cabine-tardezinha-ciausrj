@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tardezinha CIAUSRJ — Cabine</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body { margin: 0; background: #111; color: #fff; display: flex; flex-direction: column; align-items: center; padding: 14px; gap: 12px; }
+    .stage { position: relative; width: 100%; max-width: 400px; aspect-ratio: 4 / 5; overflow: hidden; border-radius: 14px; background: #151515; }
+    canvas { width: 100%; height: 100%; display: block; }
+    video { position: fixed; left: -9999px; top: 0; width: 640px; height: 480px; }
+    .controls { display: flex; gap: 8px; width: 100%; max-width: 400px; flex-wrap: wrap; }
+    button, a { flex: 1 1 45%; padding: 13px; border: 0; border-radius: 12px; font-weight: 700; font-size: 0.95rem; text-align: center; text-decoration: none; cursor: pointer; }
+    #snap { background: #22c55e; color: #052e16; }
+    #switchCam { background: #f59e0b; color: #1f1300; }
+    #retake { background: #334155; color: #fff; display: none; }
+    #save { background: #3b82f6; color: #fff; display: none; }
+    #status { font-size: 0.9rem; color: #cbd5e1; min-height: 20px; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <canvas id="canvas" width="1000" height="1250"></canvas>
+    <video id="video" autoplay playsinline muted></video>
+  </div>
+
+  <div id="status">Permita a câmera para começar</div>
+
+  <div class="controls">
+    <button id="snap" type="button">Tirar foto</button>
+    <button id="switchCam" type="button">Trocar câmera</button>
+    <button id="retake" type="button">Refazer</button>
+    <a id="save" download="tardezinha-ciausrj.png">Baixar foto</a>
+  </div>
+
+  <script>
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const statusEl = document.getElementById("status");
+    const snapBtn = document.getElementById("snap");
+    const switchCamBtn = document.getElementById("switchCam");
+    const retakeBtn = document.getElementById("retake");
+    const saveLink = document.getElementById("save");
+
+    const frameImg = new Image();
+    frameImg.src = "./moldura.png";
+
+      // Área interna exata da borda roxa (canvas 1000x1250)
+    const box = { x: 147, y: 327, w: 716, h: 618 };
+
+
+
+
+
+    let facingMode = "user";
+    let currentStream = null;
+    let frozen = false;
+    let lastFrameTime = 0;
+
+    function getCropRect(targetBox) {
+      const vw = video.videoWidth || targetBox.w;
+      const vh = video.videoHeight || targetBox.h;
+      const targetRatio = targetBox.w / targetBox.h;
+      const currentRatio = vw / vh;
+      let sx = 0, sy = 0, sw = vw, sh = vh;
+      if (currentRatio > targetRatio) {
+        sw = vh * targetRatio;
+        sx = (vw - sw) / 2;
+      } else {
+        sh = vw / targetRatio;
+        sy = (vh - sh) / 2;
+      }
+      return { sx, sy, sw, sh };
+    }
+
+    function renderLoop(now = 0) {
+      if (frozen) return;
+      if (now - lastFrameTime >= 33) {
+        lastFrameTime = now;
+        const w = canvas.width, h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        if (frameImg.complete && frameImg.naturalWidth) {
+          ctx.drawImage(frameImg, 0, 0, w, h);
+        }
+
+        if (video.readyState >= 2 && video.videoWidth > 0) {
+          const { sx, sy, sw, sh } = getCropRect(box);
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(box.x, box.y, box.w, box.h);
+          ctx.clip();
+
+          if (facingMode === "user") {
+            ctx.translate(box.x + box.w, box.y);
+            ctx.scale(-1, 1);
+            ctx.drawImage(video, sx, sy, sw, sh, 0, 0, box.w, box.h);
+          } else {
+            ctx.drawImage(video, sx, sy, sw, sh, box.x, box.y, box.w, box.h);
+          }
+          ctx.restore();
+        }
+      }
+      requestAnimationFrame(renderLoop);
+    }
+
+    async function startCamera(mode) {
+      if (currentStream) {
+        currentStream.getTracks().forEach(t => t.stop());
+      }
+      try {
+        currentStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: mode, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+      } catch {
+        currentStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: mode },
+          audio: false
+        });
+      }
+      video.srcObject = currentStream;
+      await video.play();
+      statusEl.textContent = mode === "user" ? "Câmera frontal ativa" : "Câmera traseira ativa";
+      if (!frozen) requestAnimationFrame(renderLoop);
+    }
+
+    frameImg.onload = () => { if (!frozen) requestAnimationFrame(renderLoop); };
+
+    startCamera(facingMode).catch(() => {
+      statusEl.textContent = "Não foi possível abrir a câmera.";
+    });
+
+    switchCamBtn.addEventListener("click", async () => {
+      facingMode = facingMode === "user" ? "environment" : "user";
+      await startCamera(facingMode).catch(() => {
+        statusEl.textContent = "Erro ao trocar de câmera.";
+      });
+    });
+
+    snapBtn.addEventListener("click", () => {
+      frozen = true;
+      saveLink.href = canvas.toDataURL("image/png");
+      snapBtn.style.display = "none";
+      switchCamBtn.style.display = "none";
+      retakeBtn.style.display = "block";
+      saveLink.style.display = "block";
+      statusEl.textContent = "Foto pronta! Toque em Baixar foto.";
+    });
+
+    retakeBtn.addEventListener("click", () => {
+      frozen = false;
+      saveLink.style.display = "none";
+      retakeBtn.style.display = "none";
+      snapBtn.style.display = "block";
+      switchCamBtn.style.display = "block";
+      statusEl.textContent = facingMode === "user" ? "Câmera frontal ativa" : "Câmera traseira ativa";
+      requestAnimationFrame(renderLoop);
+    });
+  </script>
+</body>
+</html>
